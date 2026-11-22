@@ -159,15 +159,12 @@
       }
       L.push(RULE);
     }
-    const ps = playersAcross(list);
-    L.push("*Pay and tick ✅ next to your name* 👇");
-    ps.forEach((p, i) => {
-      const nm = `${i + 1}. ${p.name}`;
-      if (!p.due) { L.push(`${nm} – ${inr(p.paid)} ✅`); return; }
-      const paidBit = p.paidItems.length ? ` · paid ${p.paidItems.map((d) => forWhat(d.it)).join(", ")}` : "";
-      L.push(`${nm} – ${inr(p.due)} (${breakdown(p.dueItems)})${paidBit}`);
-    });
-    if (!ps.some((p) => p.due)) L.push("", "All paid. Thank you! 🙌");
+    // only people who still owe; anyone fully paid drops off the list
+    const owing = playersAcross(list).filter((p) => p.due);
+    if (owing.length) {
+      L.push("*Pay and tick ✅ next to your name* 👇");
+      owing.forEach((p, i) => L.push(`${i + 1}. ${p.name} – ${inr(p.due)} (${breakdown(p.dueItems)})`));
+    } else L.push("All paid. Thank you! 🙌");
     return L.join("\n");
   }
 
