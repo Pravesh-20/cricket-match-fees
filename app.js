@@ -20,7 +20,7 @@
   const listNames = (arr) => arr.length <= 1 ? (arr[0] || "") : arr.slice(0, -1).join(", ") + " & " + arr[arr.length - 1];
 
   // ---------- state ----------
-  const blank = () => ({ v: 1, team: "", defaultFee: 0, roundTo: 1, payNote: "", coverGroup: [], noMerge: [], updatedAt: 0, items: [] });
+  const blank = () => ({ v: 1, team: "", defaultFee: 0, roundTo: 1, payNote: "", coverGroup: [], noMerge: [], aliases: {}, updatedAt: 0, items: [] });
   let S = blank(); // filled by load() at start-up, once every helper below exists
   let tab = "matches";
   const excluded = new Set(), touched = new Set();
@@ -301,7 +301,7 @@
   }
   function renderPlayers(items, labels) {
     const ps = playersAcross(items).sort((a, b) => b.due - a.due || a.name.localeCompare(b.name));
-    return `<div>${ps.map((p) => `<div class="prow">
+    return `<div><div class="row" style="justify-content:flex-end"><button type="button" class="ghost" data-act="merge-names">Same person under two names? Merge</button></div>${ps.map((p) => `<div class="prow">
       <div class="top"><div><b>${esc(p.name)}</b><div class="muted small num">${p.paid ? "Paid " + inr(p.paid) : "Nothing paid yet"}</div></div>
         <div class="row"><span class="amt num ${p.due ? "" : "zero"}">${p.due ? inr(p.due) : "Clear ✓"}</span>
         ${p.due ? `<button type="button" data-payall="${esc(p.key)}">Mark all paid</button>` : ""}</div></div>
@@ -346,6 +346,7 @@
     else if (d.act === "add-match") openMatch();
     else if (d.act === "add-dues") openDues();
     else if (d.act === "import") openPaste();
+    else if (d.act === "merge-names") openMergeNames();
     else if (d.act === "clear-paid") {
       const box = $("clearBox"); if (!box) return;
       box.innerHTML = `<div class="confirm"><span>Remove all fully paid matches from the app? Nobody owes anything on them.</span><button type="button" class="danger" data-act="clear-paid-yes">Remove</button><button type="button" data-act="clear-paid-no">Keep</button></div>`;
@@ -464,6 +465,7 @@
       const batch = parseNames(text), batchKeys = new Set(batch.map(keyOf));
       for (const n of batch) {
         let k = keyOf(n);
+        if (S.aliases && S.aliases[k]) k = S.aliases[k]; // remembered nickname, e.g. "Mahi" → Mahesh Prajapat
         if (!pool.has(k)) {
           const longs = [...pool.keys()].filter((pk) => startsWithToks(pk, k) && !batchKeys.has(pk) && !(S.noMerge || []).includes(k + "|" + pk));
           if (longs.length === 1) k = longs[0]; // "Urminder" from the scorecard → existing "Urminder Singh"
@@ -594,7 +596,7 @@
       const parsed = parseOldPost(text);
       const people = playersAcross(live());
       const appList = /pay and tick/i.test(text);
-      const find = (name) => { const n = norm(name); return people.find((p) => norm(p.name) === n) || people.find((p) => { const pn = norm(p.name); return n.length >= 3 && (pn.startsWith(n) || n.startsWith(pn)); }); };
+      const find = (name) => { const n = norm(name); const al = S.aliases && S.aliases[keyOf(name)]; return (al && people.find((p) => p.key === al)) || people.find((p) => norm(p.name) === n) || people.find((p) => { const pn = norm(p.name); return n.length >= 3 && (pn.startsWith(n) || n.startsWith(pn)); }); };
       plan = { pay: [], dues: [], already: [], pending: 0, matches: parsed.matches };
       for (const line of parsed.players) {
         const hit = find(line.name);
@@ -709,6 +711,7 @@
       <p class="muted small" style="margin-top:-6px">Makes a link with all matches and ticks. When they open it, it's added to their phone. Send it again after changes; nothing is lost, the newest change wins.</p>
       <button type="button" id="mImport2">Update from WhatsApp</button>
       <button type="button" id="mDues">+ Type fees owed by hand</button>
+      <button type="button" id="mMergeNames">Merge two names (same person)</button>
       <button type="button" id="mSettings">Team name, fee and payment details</button>
       <button type="button" id="mInstall">Add to home screen</button>
       <a class="btn" href="guide.pdf" target="_blank" rel="noopener">How to use (PDF guide)</a>
@@ -725,6 +728,7 @@
     $("mDues").addEventListener("click", () => openDues());
     $("mImport2").addEventListener("click", () => openPaste());
     $("mSettings").addEventListener("click", () => openSetup());
+    $("mMergeNames").addEventListener("click", () => openMergeNames());
     $("mInstall").addEventListener("click", () => {
       if (window.__installPrompt) { window.__installPrompt.prompt(); closeSheet(); return; }
       toast(/iphone|ipad/i.test(navigator.userAgent) ? "In Safari: Share button → Add to Home Screen" : "Browser menu (⋮) → Add to Home screen");
@@ -803,13 +807,54 @@
   function mergeKey(from, to, toName) {
     for (const it of S.items) {
       let changed = false;
-      for (const p of it.players || []) if (p.key === from) { p.key = to; p.name = toName; changed = true; }
-      if (it.paid && it.paid[from]) { if (!it.paid[to]) it.paid[to] = it.paid[from]; delete it.paid[from]; changed = true; }
+      const ps = it.players || [];
+      const fromP = ps.find((p) => p.key === from), toP = ps.find((p) => p.key === to);
+      if (fromP && toP) { // both on the same match: one line, amounts added up
+        toP.amount += fromP.amount; toP.free = toP.free && fromP.free; toP.cover = toP.cover || fromP.cover; toP.name = toName;
+        it.players = ps.filter((p) => p !== fromP);
+        const a = it.paid && it.paid[from], b = it.paid && it.paid[to];
+        if (it.paid) { it.paid[to] = { v: !!(a && a.v && b && b.v), t: now() }; delete it.paid[from]; }
+        changed = true;
+      } else if (fromP) {
+        fromP.key = to; fromP.name = toName; changed = true;
+        if (it.paid && it.paid[from]) { if (!it.paid[to]) it.paid[to] = it.paid[from]; delete it.paid[from]; }
+      }
+      for (const p of it.players || []) if (p.key === to && p.name !== toName) { p.name = toName; changed = true; }
       if (Array.isArray(it.coverKeys) && it.coverKeys.includes(from)) { it.coverKeys = [...new Set(it.coverKeys.map((k) => k === from ? to : k))]; changed = true; }
       if (changed) touch(it);
     }
     S.coverGroup = (S.coverGroup || []).map((g) => typeof g === "string" ? (g === from ? to : g) : (g.key === from ? { key: to, name: toName } : g))
       .filter((g, i, a) => a.findIndex((x) => (x.key || x) === (g.key || g)) === i);
+    S.aliases = { ...(S.aliases || {}), [from]: to };
+    for (const [a, b] of Object.entries(S.aliases)) if (b === from) S.aliases[a] = to;
+  }
+  // "Mahi" and "Mahesh Prajapat": the captain says they're one person
+  function openMergeNames() {
+    const people = playersAcross(live()).concat(roster().filter((r) => !playersAcross(live()).some((p) => p.key === r.key)).map((r) => ({ key: r.key, name: r.name, due: 0, paid: 0, dueItems: [], paidItems: [] })))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    const opts = people.map((p) => `<option value="${esc(p.key)}">${esc(p.name)}${p.due ? " · " + inr(p.due) + " due" : ""}</option>`).join("");
+    openSheet(`
+      <div class="row" style="justify-content:space-between"><h2>Merge two names</h2><button type="button" class="ghost" data-close aria-label="Close">✕</button></div>
+      <p class="muted small">Same person under two names, like a nickname (“Mahi”) and full name (“Mahesh Prajapat”)? Merge them into one. Their matches, amounts and payment ticks move across, and next time a scorecard uses the other name it goes to the same person.</p>
+      <label class="f">This name<select id="mgFrom"><option value="">Choose…</option>${opts}</select></label>
+      <label class="f">is the same person as (keep this name)<select id="mgTo"><option value="">Choose…</option>${opts}</select></label>
+      <div class="preview" id="mgPrev">Choose both names.</div>
+      <div class="row end"><button type="button" data-close>Cancel</button><button type="button" class="primary" id="mgGo" disabled>Merge</button></div>`);
+    const prev = () => {
+      const f = $("mgFrom").value, t = $("mgTo").value;
+      const pf = people.find((p) => p.key === f), pt = people.find((p) => p.key === t);
+      if (!pf || !pt) { $("mgPrev").textContent = "Choose both names."; $("mgGo").disabled = true; return; }
+      if (f === t) { $("mgPrev").textContent = "Pick two different names."; $("mgGo").disabled = true; return; }
+      const both = live().filter((it) => (it.players || []).some((p) => p.key === f) && (it.players || []).some((p) => p.key === t));
+      $("mgPrev").innerHTML = `<div><b>${esc(pf.name)}</b> becomes <b>${esc(pt.name)}</b>. Pending after merge: <b>${inr(pf.due + pt.due)}</b>.</div>` +
+        (both.length ? `<div style="color:var(--warn)">Both names are on ${both.length} match${both.length === 1 ? "" : "es"} (${both.map((it) => esc(forWhat(it))).join(", ")}). Their amounts there will be added into one line. Only merge if it's really one person.</div>` : "");
+      $("mgGo").disabled = false;
+    };
+    $("mgFrom").addEventListener("change", prev); $("mgTo").addEventListener("change", prev);
+    $("mgGo").addEventListener("click", () => {
+      const f = $("mgFrom").value, t = $("mgTo").value, pt = people.find((p) => p.key === t), pf = people.find((p) => p.key === f);
+      mergeKey(f, t, pt.name); save(); render(); closeSheet(); toast(`Merged ${pf.name} into ${pt.name}`);
+    });
   }
   function autoMerge() {
     const dupes = findDupes();
@@ -838,6 +883,7 @@
     return {
       v: 1, team: str(inc.team, 60), defaultFee: num(inc.defaultFee), roundTo: 1, payNote: str(inc.payNote, 120), updatedAt: num(inc.updatedAt),
       noMerge: (Array.isArray(inc.noMerge) ? inc.noMerge : []).filter((x) => typeof x === "string" && x.length <= 170).slice(0, 100),
+      aliases: Object.fromEntries(Object.entries(inc.aliases && typeof inc.aliases === "object" ? inc.aliases : {}).filter(([a, b]) => okKey(a) && okKey(b)).slice(0, 100)),
       coverGroup: (Array.isArray(inc.coverGroup) ? inc.coverGroup : []).slice(0, 40).map((g) => typeof g === "string" ? g.slice(0, 80) : { key: okKey(g?.key) ? g.key : keyOf(str(g?.name)), name: str(g?.name, 60) }),
       items: inc.items.slice(0, 300).filter((it) => it && typeof it === "object" && okKey(it.id)).map((it) => ({
         id: it.id, kind: it.kind === "dues" ? "dues" : "match", deleted: !!it.deleted,
@@ -861,6 +907,7 @@
       S.payNote = inc.payNote ?? S.payNote; S.coverGroup = inc.coverGroup || S.coverGroup;
     }
     S.noMerge = [...new Set([...(S.noMerge || []), ...(inc.noMerge || [])])];
+    S.aliases = { ...(inc.aliases || {}), ...(S.aliases || {}) };
     for (const it of inc.items) {
       const mine = S.items.find((x) => x.id === it.id);
       if (!mine) { S.items.push(it); continue; }
