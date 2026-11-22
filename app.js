@@ -20,7 +20,7 @@
   const listNames = (arr) => arr.length <= 1 ? (arr[0] || "") : arr.slice(0, -1).join(", ") + " & " + arr[arr.length - 1];
 
   // ---------- state ----------
-  const blank = () => ({ v: 1, team: "", defaultFee: 0, roundTo: 1, payNote: "", coverGroup: [], updatedAt: 0, items: [] });
+  const blank = () => ({ v: 1, team: "", defaultFee: 0, roundTo: 1, payNote: "", coverGroup: [], noMerge: [], updatedAt: 0, items: [] });
   let S = blank(); // filled by load() at start-up, once every helper below exists
   let tab = "matches";
   const excluded = new Set(), touched = new Set();
@@ -461,7 +461,16 @@
       return sp;
     }
     function addNames(text) {
-      for (const n of parseNames(text)) { const k = keyOf(n); if (!pool.has(k)) pool.set(k, n); if (!played.has(k)) played.set(k, { key: k, name: pool.get(k), free: false }); }
+      const batch = parseNames(text), batchKeys = new Set(batch.map(keyOf));
+      for (const n of batch) {
+        let k = keyOf(n);
+        if (!pool.has(k)) {
+          const longs = [...pool.keys()].filter((pk) => startsWithToks(pk, k) && !batchKeys.has(pk) && !(S.noMerge || []).includes(k + "|" + pk));
+          if (longs.length === 1) k = longs[0]; // "Urminder" from the scorecard → existing "Urminder Singh"
+        }
+        if (!pool.has(k)) pool.set(k, n);
+        if (!played.has(k)) played.set(k, { key: k, name: pool.get(k), free: false });
+      }
     }
 
     $("fPlayed").addEventListener("click", (e) => {
@@ -772,6 +781,51 @@
     $("cCopy").addEventListener("click", () => copyText(url, "Link copied"));
   }
 
+  // ---------- same person, two spellings ("Urminder" / "Urminder Singh") ----------
+  // Merge only when it's safe: the short name is the start of exactly ONE longer name,
+  // the two never appear in the same match, and the captain hasn't undone this pair before.
+  const toks = (k) => String(k).split("_").filter(Boolean);
+  const startsWithToks = (longK, shortK) => { const L = toks(longK), Sh = toks(shortK); return L.length > Sh.length && Sh.every((t, i) => L[i] === t); };
+  function findDupes() {
+    const names = new Map();
+    for (const it of live()) for (const p of it.players || []) if (!names.has(p.key)) names.set(p.key, p.name);
+    const together = (a, b) => live().some((it) => (it.players || []).some((p) => p.key === a) && (it.players || []).some((p) => p.key === b));
+    const out = [];
+    for (const shortK of names.keys()) {
+      const longs = [...names.keys()].filter((k) => startsWithToks(k, shortK));
+      if (longs.length !== 1) continue;
+      const longK = longs[0];
+      if (together(shortK, longK) || (S.noMerge || []).includes(shortK + "|" + longK)) continue;
+      out.push({ from: shortK, fromName: names.get(shortK), to: longK, toName: names.get(longK) });
+    }
+    return out;
+  }
+  function mergeKey(from, to, toName) {
+    for (const it of S.items) {
+      let changed = false;
+      for (const p of it.players || []) if (p.key === from) { p.key = to; p.name = toName; changed = true; }
+      if (it.paid && it.paid[from]) { if (!it.paid[to]) it.paid[to] = it.paid[from]; delete it.paid[from]; changed = true; }
+      if (Array.isArray(it.coverKeys) && it.coverKeys.includes(from)) { it.coverKeys = [...new Set(it.coverKeys.map((k) => k === from ? to : k))]; changed = true; }
+      if (changed) touch(it);
+    }
+    S.coverGroup = (S.coverGroup || []).map((g) => typeof g === "string" ? (g === from ? to : g) : (g.key === from ? { key: to, name: toName } : g))
+      .filter((g, i, a) => a.findIndex((x) => (x.key || x) === (g.key || g)) === i);
+  }
+  function autoMerge() {
+    const dupes = findDupes();
+    if (!dupes.length) return;
+    const before = JSON.stringify(S);
+    for (const d of dupes) mergeKey(d.from, d.to, d.toName);
+    save(); render();
+    showBanner("note good", `<div style="display:grid;gap:8px"><span><b>Same person, two spellings, now merged:</b> ${dupes.map((d) => `${esc(d.fromName)} → ${esc(d.toName)}`).join(" · ")}</span><div class="row"><button type="button" id="bUndoMerge">Undo, they're different people</button><button type="button" class="ghost" id="bOkMerge">OK</button></div></div>`, true);
+    $("bUndoMerge").addEventListener("click", () => {
+      S = { ...blank(), ...sanitize(JSON.parse(before)) };
+      S.noMerge = [...new Set([...(S.noMerge || []), ...dupes.map((d) => d.from + "|" + d.to)])];
+      save(); render(); $("banner").hidden = true; toast("Kept as separate people");
+    });
+    $("bOkMerge").addEventListener("click", () => ($("banner").hidden = true));
+  }
+
   // Everything from a shared link, a backup file or storage is untrusted: keep only known fields, with sane types and sizes.
   const BAD_KEYS = new Set(["__proto__", "constructor", "prototype"]);
   const str = (v, n = 80) => typeof v === "string" ? v.slice(0, n) : "";
@@ -783,6 +837,7 @@
     const paidMap = (m) => { const o = {}; if (m && typeof m === "object") for (const [k, v] of Object.entries(m).slice(0, 300)) if (okKey(k) && v && typeof v === "object") o[k] = { v: !!v.v, t: num(v.t) }; return o; };
     return {
       v: 1, team: str(inc.team, 60), defaultFee: num(inc.defaultFee), roundTo: 1, payNote: str(inc.payNote, 120), updatedAt: num(inc.updatedAt),
+      noMerge: (Array.isArray(inc.noMerge) ? inc.noMerge : []).filter((x) => typeof x === "string" && x.length <= 170).slice(0, 100),
       coverGroup: (Array.isArray(inc.coverGroup) ? inc.coverGroup : []).slice(0, 40).map((g) => typeof g === "string" ? g.slice(0, 80) : { key: okKey(g?.key) ? g.key : keyOf(str(g?.name)), name: str(g?.name, 60) }),
       items: inc.items.slice(0, 300).filter((it) => it && typeof it === "object" && okKey(it.id)).map((it) => ({
         id: it.id, kind: it.kind === "dues" ? "dues" : "match", deleted: !!it.deleted,
@@ -805,6 +860,7 @@
       S.team = inc.team || S.team; S.defaultFee = inc.defaultFee ?? S.defaultFee; S.roundTo = inc.roundTo ?? S.roundTo;
       S.payNote = inc.payNote ?? S.payNote; S.coverGroup = inc.coverGroup || S.coverGroup;
     }
+    S.noMerge = [...new Set([...(S.noMerge || []), ...(inc.noMerge || [])])];
     for (const it of inc.items) {
       const mine = S.items.find((x) => x.id === it.id);
       if (!mine) { S.items.push(it); continue; }
@@ -815,7 +871,7 @@
       mine.updatedAt = Math.max(mine.updatedAt || 0, it.updatedAt || 0);
     }
     S.updatedAt = Math.max(S.updatedAt || 0, inc.updatedAt || 0);
-    save(); render();
+    save(); render(); autoMerge();
     return live().length - before;
   }
 
@@ -843,5 +899,6 @@
 
   S = load();
   render();
+  autoMerge();
   readLink().then((had) => { if (!had && !S.team) openSetup(); });
 })();
