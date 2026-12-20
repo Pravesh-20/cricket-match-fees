@@ -398,12 +398,15 @@
       </div>
       <div class="step">
         <div class="lbl">1 · Who played? <span class="muted small" id="fCount"></span></div>
+        <span class="muted small">Select everyone who played, including anyone who will not pay.</span>
         <div class="chips" id="fPlayed"></div>
         <div class="row"><input id="fNew" placeholder="Add a name (or several, comma separated)" style="flex:1;min-width:180px"><button type="button" id="fAdd">Add</button></div>
       </div>
       <div class="step">
-        <div class="lbl">2 · Anyone playing free? <span class="muted small">Tap players who don't pay</span></div>
+        <div class="lbl">2 · Who is not paying?</div>
+        <span class="muted small">Select every player who played but does not need to pay the match fee.</span>
         <div class="chips" id="fFree"></div>
+        <div class="row"><input id="fFreeNew" placeholder="Add a non-paying player's name" style="flex:1;min-width:180px"><button type="button" id="fFreeAdd">Add as non-paying</button></div>
       </div>
       <div class="step" id="fCoverStep" hidden>
         <div class="lbl">3 · Who pays the free players' share?</div>
@@ -436,7 +439,7 @@
         : `<span class="muted small">Paste the CricHeroes link above, or add names below.</span>`;
       $("fCount").textContent = played.size ? `${played.size} ticked` : "";
       const ps = getPlayers();
-      $("fFree").innerHTML = ps.length ? ps.map((p) => `<button type="button" class="chip ${p.free ? "free" : ""}" data-fk="${esc(p.key)}" aria-pressed="${p.free}">${p.free ? "Free · " : ""}${esc(p.name)}</button>`).join("") : `<span class="muted small">Pick who played first.</span>`;
+      $("fFree").innerHTML = ps.length ? ps.map((p) => `<button type="button" class="chip ${p.free ? "free" : ""}" data-fk="${esc(p.key)}" aria-pressed="${p.free}" aria-label="${esc(p.name)}: ${p.free ? "does not pay" : "pays match fee"}">${p.free ? "Doesn't pay · " : "Pays · "}${esc(p.name)}</button>`).join("") : `<span class="muted small">Select who played above, or add a non-paying player below.</span>`;
       const anyFree = ps.some((p) => p.free);
       $("fCoverStep").hidden = !anyFree;
       $("cmAll").checked = coverMode === "all"; $("cmSome").checked = coverMode === "some";
@@ -462,7 +465,7 @@
       return sp;
     }
     function addNames(text) {
-      const batch = parseNames(text), batchKeys = new Set(batch.map(keyOf));
+      const batch = parseNames(text), batchKeys = new Set(batch.map(keyOf)), addedKeys = [];
       for (const n of batch) {
         let k = keyOf(n);
         if (S.aliases && S.aliases[k]) k = S.aliases[k]; // remembered nickname, e.g. "Mahi" → Mahesh Prajapat
@@ -472,7 +475,9 @@
         }
         if (!pool.has(k)) pool.set(k, n);
         if (!played.has(k)) played.set(k, { key: k, name: pool.get(k), free: false });
+        addedKeys.push(k);
       }
+      return addedKeys;
     }
 
     $("fPlayed").addEventListener("click", (e) => {
@@ -484,6 +489,16 @@
       e.target.checked ? played.set(k, { key: k, name: pool.get(k), free: false }) : played.delete(k); draw();
     });
     $("fFree").addEventListener("click", (e) => { const b = e.target.closest("[data-fk]"); if (!b) return; const p = played.get(b.dataset.fk); p.free = !p.free; if (p.free) cover.delete(p.key); draw(); });
+    const addFreeNames = () => {
+      const keys = addNames($("fFreeNew").value);
+      for (const k of keys) {
+        const p = played.get(k);
+        if (p) { p.free = true; cover.delete(p.key); }
+      }
+      $("fFreeNew").value = ""; draw();
+    };
+    $("fFreeAdd").addEventListener("click", addFreeNames);
+    $("fFreeNew").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addFreeNames(); } });
     $("fCoverStep").addEventListener("change", (e) => { if (e.target.name === "cm") { coverMode = e.target.value; draw(); } });
     $("fCoverPick").addEventListener("click", (e) => { const b = e.target.closest("[data-ck]"); if (!b) return; const k = b.dataset.ck; cover.has(k) ? cover.delete(k) : cover.add(k); draw(); });
     $("fHelpAdd").addEventListener("click", () => {
