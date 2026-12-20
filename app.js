@@ -148,14 +148,8 @@
     if (matches.length) {
       L.push("🏟️ *MATCH FEES*");
       for (const it of matches) {
-        const all = it.players || [];
-        const playedN = all.filter((p) => !p.contrib).length;
-        const free = all.filter((p) => p.free), payers = all.filter((p) => !p.free);
+        const playedN = (it.players || []).filter((p) => !p.contrib).length;
         L.push(`• *${forWhat(it)}* vs ${it.opponent || "TBC"} · ${inr(it.fee)} ÷ ${playedN} = *${inr(usualShare(it))}*`);
-        if (free.length) {
-          const cover = payers.filter((p) => p.cover);
-          L.push(`   Free: ${listNames(free.map((p) => p.name))} · covered by ${cover.length === payers.length ? "everyone" : cover.length + " players"}`);
-        }
       }
       L.push(RULE);
     }
