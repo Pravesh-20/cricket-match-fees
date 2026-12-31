@@ -144,9 +144,20 @@
       L.push(`📒 *OLD DUES* · ${inr(duesLeft)} pending from ${owe.size} player${owe.size === 1 ? "" : "s"}${nm ? ` (${nm} earlier match${nm === 1 ? "" : "es"})` : ""}`);
       L.push(RULE);
     }
-    if (matches.length) {
-      L.push("🏟️ *MATCH FEES*");
-      for (const it of matches) {
+    // Only the latest few matches get a full line; older ones that still have someone owing are folded into one short section.
+    const LATEST = 3;
+    const earlier = matches.slice(0, Math.max(0, matches.length - LATEST)), latest = matches.slice(-LATEST);
+    const earlierOwed = earlier.filter((it) => { const t = itemTotals(it); return t.total > t.got; });
+    if (earlierOwed.length) {
+      const left = earlierOwed.reduce((s, it) => { const t = itemTotals(it); return s + t.total - t.got; }, 0);
+      const owe = new Set(); for (const it of earlierOwed) for (const p of it.players || []) if (!p.free && !isPaid(it, p.key)) owe.add(p.key);
+      L.push(`📒 *EARLIER MATCHES* · ${inr(left)} pending from ${owe.size} player${owe.size === 1 ? "" : "s"}`);
+      L.push(`→ ${earlierOwed.map((it) => `${forWhat(it)} ${inr(usualShare(it))}`).join(" · ")}`);
+      L.push(RULE);
+    }
+    if (latest.length) {
+      L.push(earlier.length ? "🏟️ *LATEST MATCHES*" : "🏟️ *MATCH FEES*");
+      for (const it of latest) {
         const playedN = (it.players || []).filter((p) => !p.contrib).length;
         L.push(`• *${forWhat(it)}* vs ${it.opponent || "TBC"} · ${inr(it.fee)} ÷ ${playedN} = *${inr(usualShare(it))}*`);
       }
