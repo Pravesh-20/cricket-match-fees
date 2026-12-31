@@ -194,7 +194,7 @@
     $("tabPlayers").setAttribute("aria-selected", tab === "players");
     const v = $("view");
     if (!items.length) {
-      v.innerHTML = `<div class="empty"><svg viewBox="0 0 84 84" aria-hidden="true"><rect x="0" y="74" width="84" height="6" rx="3" fill="var(--accent-soft)"/><rect x="22" y="22" width="7" height="54" rx="3" fill="var(--accent)"/><rect x="38.5" y="22" width="7" height="54" rx="3" fill="var(--accent)"/><rect x="55" y="22" width="7" height="54" rx="3" fill="var(--accent)"/><rect x="20" y="16" width="22" height="5" rx="2.5" fill="var(--gold)"/><rect x="42" y="16" width="22" height="5" rx="2.5" fill="var(--gold)"/><circle cx="70" cy="62" r="7" fill="var(--ball)"/><path d="M65.5 57.5c3 3 3 6 0 9M74.5 57.5c-3 3-3 6 0 9" stroke="#fff" stroke-width="1" fill="none" stroke-dasharray="1.5 1.5"/></svg><h3>No matches yet</h3><p>Paste your CricHeroes link and the fee. The app splits it and writes the WhatsApp message.</p><button class="primary" type="button" data-act="add-match">+ Add your first match</button><button type="button" data-act="import">Already have a fees list in WhatsApp? Paste it</button></div>`;
+      v.innerHTML = `<div class="empty"><svg viewBox="0 0 84 84" aria-hidden="true"><rect x="0" y="74" width="84" height="6" rx="3" fill="var(--accent-soft)"/><rect x="22" y="22" width="7" height="54" rx="3" fill="var(--accent)"/><rect x="38.5" y="22" width="7" height="54" rx="3" fill="var(--accent)"/><rect x="55" y="22" width="7" height="54" rx="3" fill="var(--accent)"/><rect x="20" y="16" width="22" height="5" rx="2.5" fill="var(--gold)"/><rect x="42" y="16" width="22" height="5" rx="2.5" fill="var(--gold)"/><circle cx="70" cy="62" r="7" fill="var(--ball)"/><path d="M65.5 57.5c3 3 3 6 0 9M74.5 57.5c-3 3-3 6 0 9" stroke="#fff" stroke-width="1" fill="none" stroke-dasharray="1.5 1.5"/></svg><h3>No matches yet</h3><p>Paste your CricHeroes scorecard and the fee. The app splits it and writes the WhatsApp message.</p><button class="primary" type="button" data-act="add-match">+ Add your first match</button><button type="button" data-act="import">Already have a fees list in WhatsApp? Paste it</button></div>`;
       return;
     }
     v.innerHTML = tab === "matches" ? renderMatches(items, labels) : renderPlayers(items, labels);
@@ -422,8 +422,8 @@
   }
 
   // ---- match form ----
-  function openMatch(it) {
-    if (!S.team) return openSetup(() => openMatch(it));
+  function openMatch(it, pre) {
+    if (!S.team) return openSetup(() => openMatch(it, pre));
     const editing = !!it;
     // played: key -> {key,name,free}
     const played = new Map((it?.players || []).filter((p) => !p.contrib).map((p) => [p.key, { key: p.key, name: p.name, free: !!p.free }]));
@@ -440,9 +440,15 @@
       <div class="row" style="justify-content:space-between"><h2>${editing ? "Edit match" : "Add match"}</h2><button type="button" class="ghost" data-close aria-label="Close">✕</button></div>
       <div style="display:grid;gap:8px">
         <label class="f">CricHeroes scorecard link<input id="fLink" type="url" inputmode="url" placeholder="https://chshare.link/scorecard/…" value="${esc(it?.link || "")}"></label>
-        <div class="row"><button type="button" id="fOpenLink">Open scorecard</button><span class="small muted">Open it in your browser, go to the <b>Scorecard</b> tab, then <b>Select all → Copy</b>.</span></div>
-        <label class="f">Paste the copied scorecard<textarea id="fPaste" rows="3" placeholder="Paste the whole CricHeroes scorecard page here"></textarea></label>
-        <div class="row"><button type="button" class="primary" id="fFetch">Get players</button><span id="fFetchMsg" class="small muted"></span></div>
+        <div class="row"><button type="button" class="primary" id="fOpenLink">Open scorecard</button><span class="small muted">On the CricHeroes <b>Scorecard</b> tab, click your <b>fees</b> bookmark. You come straight back here with the players filled in.</span></div>
+        <div class="row"><button type="button" class="ghost small" id="fSetupBM">Set up the fees bookmark (once)</button></div>
+        <span id="fFetchMsg" class="small muted"></span>
+        <details id="fPasteBox"><summary class="small">No bookmark? Paste the scorecard instead</summary>
+          <div style="display:grid;gap:8px;padding-top:6px">
+            <label class="f">Paste the copied scorecard<textarea id="fPaste" rows="3" placeholder="Paste the whole CricHeroes scorecard page here"></textarea></label>
+            <div class="row"><button type="button" id="fFetch">Get players</button></div>
+          </div>
+        </details>
       </div>
       <div class="grid2">
         <label class="f">Total match fee (₹)<input id="fFee" type="number" inputmode="numeric" min="0" step="1" value="${esc(it?.fee ?? (S.defaultFee || ""))}"></label>
@@ -567,9 +573,10 @@
       const raw = $("fLink").value.trim();
       let u = null; try { u = new URL(/^https?:\/\//i.test(raw) ? raw : "https://" + raw); } catch {}
       if (!raw || !u || !/^https?:$/.test(u.protocol)) { $("fFetchMsg").textContent = "Paste the scorecard link first."; return; }
-      window.open(u.href, "_blank", "noopener");
+      location.href = u.href; // same tab: the fees bookmark brings you straight back here with the players
     });
     $("fPaste").addEventListener("paste", () => setTimeout(() => $("fFetch").click(), 0));
+    $("fSetupBM").addEventListener("click", () => openBookmarkHelp(() => openMatch(it)));
 
     $("fFetch").addEventListener("click", () => {
       const msg = $("fFetchMsg");
@@ -620,6 +627,64 @@
     $("fSave").addEventListener("click", () => doSave(false));
     if ($("fSaveMore")) $("fSaveMore").addEventListener("click", () => doSave(true));
     draw();
+    if (pre?.text) { // arrived from the fees bookmark on a CricHeroes page
+      if (pre.url && !$("fLink").value) $("fLink").value = pre.url;
+      $("fPaste").value = pre.text;
+      $("fFetch").click();
+    }
+  }
+
+  // ---- one-tap "fees" bookmark: runs on the CricHeroes page in the captain's own browser ----
+  // It reads the scorecard text the page shows and opens this app with it (#sct=…). Nothing goes to any server:
+  // the part after # never leaves the phone. All the parsing stays in the app, so the bookmark never needs updating.
+  const BOOKMARK_JS = function () {
+    var A = "__APP__", h = location.hostname, p = location.pathname, t = (document.querySelector("main") || document.body).innerText;
+    if (!/cricheroes\./.test(h)) { alert("Open the CricHeroes scorecard first, then tap the fees bookmark."); return; }
+    if (!/\bBatters\b|\bBatsmen\b/i.test(t)) {
+      var m = p.match(/^\/scorecard\/\d+\/[^\/]+\/[^\/]+/);
+      if (m && p !== m[0] + "/scorecard") { alert("Opening the Scorecard tab. When it loads, tap the fees bookmark again."); location.href = m[0] + "/scorecard"; return; }
+      alert("Open the Scorecard tab, then tap the fees bookmark again."); return;
+    }
+    location.href = A + "#sct=" + encodeURIComponent(t.slice(0, 60000)) + "&u=" + encodeURIComponent(location.href);
+  }.toString().replace(/\n\s*/g, " ").replace("__APP__", APP_URL.replace(/index\.html$/, ""));
+  const BOOKMARKLET = "javascript:(" + BOOKMARK_JS + ")();";
+
+  function openBookmarkHelp(back) {
+    const touch = matchMedia("(pointer: coarse)").matches;
+    const mac = /Mac/i.test(navigator.platform || navigator.userAgent) && !touch;
+    const computer = `
+      <div class="step"><div class="lbl">On ${mac ? "your Mac" : "a computer"} (Chrome, Safari, Edge…)</div>
+        <ol class="small" style="margin:0;padding-left:18px;display:grid;gap:6px">
+          <li>Show the bookmarks bar if you can't see it: press <b>${mac ? "⌘ Shift B" : "Ctrl Shift B"}</b>${mac ? " (in Safari: <b>⌘ Shift B</b> shows Favourites)" : ""}.</li>
+          <li>Drag this green button up onto the bookmarks bar:
+            <div style="padding:8px 0"><a class="btn primary" id="bmDrag" draggable="true" href="${esc(BOOKMARKLET)}" style="font-size:18px;padding:10px 22px;cursor:grab">fees</a></div></li>
+          <li>Done. After a match: <b>+ Add match → Open scorecard</b>, then click <b>fees</b> on the bookmarks bar.</li>
+        </ol></div>`;
+    openSheet(`
+      <div class="row" style="justify-content:space-between"><h2>The fees bookmark</h2><button type="button" class="ghost" data-close aria-label="Close">✕</button></div>
+      <p class="muted small">Set it up once. Then on any CricHeroes scorecard, click the bookmark and this app opens with the players already filled in. It's free, and nothing is sent anywhere.</p>
+      ${computer}
+      <details${touch ? " open" : ""}><summary class="small">On a phone instead</summary>
+      <div style="display:grid;gap:8px;padding-top:6px">
+      <button type="button" id="bmCopy">1 · Copy the bookmark code</button>
+      <div class="step"><div class="lbl">2 · Android (Chrome)</div>
+        <ol class="small" style="margin:0;padding-left:18px;display:grid;gap:4px">
+          <li>Tap <b>⋮</b> then <b>☆</b> to bookmark this page.</li>
+          <li>Tap <b>⋮ → Bookmarks</b>, press and hold the new bookmark, tap <b>Edit</b>.</li>
+          <li>Change the name to <b>fees</b>. Delete the URL, paste the code you copied, and save.</li>
+          <li>To use it: on the CricHeroes <b>Scorecard</b> tab, tap the address bar, type <b>fees</b> and tap the ★ <b>fees</b> bookmark in the list.</li>
+        </ol></div>
+      <div class="step"><div class="lbl">2 · iPhone (Safari)</div>
+        <ol class="small" style="margin:0;padding-left:18px;display:grid;gap:4px">
+          <li>Tap <b>Share → Add Bookmark</b>, name it <b>fees</b>, save.</li>
+          <li>Tap <b>Bookmarks</b> (the book icon) → <b>Edit</b> → <b>fees</b>. Replace the address with the code you copied.</li>
+          <li>To use it: on the CricHeroes <b>Scorecard</b> tab, tap <b>Bookmarks → fees</b>.</li>
+        </ol></div>
+      </div></details>
+      <div class="row end">${back ? `<button type="button" id="bmBack">Back to the match</button>` : `<button type="button" data-close>Done</button>`}</div>`);
+    $("bmCopy").addEventListener("click", () => copyText(BOOKMARKLET, "Bookmark code copied. Now make the bookmark."));
+    $("bmDrag").addEventListener("click", (e) => { e.preventDefault(); toast("Drag it to your bookmarks bar instead of clicking it."); });
+    if (back) $("bmBack").addEventListener("click", back);
   }
 
   // ---- import an old WhatsApp fees post ----
@@ -786,6 +851,7 @@
       <button type="button" id="mImport2">Update from WhatsApp</button>
       <button type="button" id="mDues">+ Type fees owed by hand</button>
       <button type="button" id="mMergeNames">Merge two names (same person)</button>
+      <button type="button" id="mBookmark">Set up the fees bookmark (reads CricHeroes)</button>
       <button type="button" id="mSettings">Team name, fee and payment details</button>
       <button type="button" id="mInstall">Add to home screen</button>
       <a class="btn" href="guide.pdf" target="_blank" rel="noopener">How to use (PDF guide)</a>
@@ -803,6 +869,7 @@
     $("mImport2").addEventListener("click", () => openPaste());
     $("mSettings").addEventListener("click", () => openSetup());
     $("mMergeNames").addEventListener("click", () => openMergeNames());
+    $("mBookmark").addEventListener("click", () => openBookmarkHelp());
     $("mInstall").addEventListener("click", () => {
       if (window.__installPrompt) { window.__installPrompt.prompt(); closeSheet(); return; }
       toast(/iphone|ipad/i.test(navigator.userAgent) ? "In Safari: Share button → Add to Home Screen" : "Browser menu (⋮) → Add to Home screen");
@@ -997,6 +1064,15 @@
   }
 
   async function readLink() {
+    const sc = location.hash.match(/^#sct=([^&]*)(?:&u=(.*))?$/);
+    if (sc) { // from the fees bookmark on a CricHeroes scorecard
+      history.replaceState(null, "", APP_URL);
+      let text = "", url = "";
+      try { text = decodeURIComponent(sc[1]); url = sc[2] ? decodeURIComponent(sc[2]) : ""; } catch { showBanner("note", "That scorecard didn't come through. Tap the fees bookmark again."); return true; }
+      if (!/^https:\/\/([a-z0-9-]+\.)*cricheroes\.(com|in)\//i.test(url)) url = "";
+      closeSheet(); openMatch(null, { text, url });
+      return true;
+    }
     const m = location.hash.match(/^#d=(.+)$/);
     if (!m) return false;
     history.replaceState(null, "", APP_URL);

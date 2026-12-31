@@ -7,7 +7,7 @@ A free, no-sign-up web app for cricket captains who collect match fees on WhatsA
 📄 **Easy guide (PDF):** https://pravesh-20.github.io/cricket-match-fees/guide.pdf
 
 1. Type your team name once.
-2. Open the CricHeroes scorecard, go to the **Scorecard** tab, **Select all → Copy**, and paste it into the app with the match fee. The app reads who played.
+2. Open the CricHeroes scorecard, go to the **Scorecard** tab and tap your **fees** bookmark: the app opens with who played already filled in. Set the bookmark up once from **More → Set up the fees bookmark**. (No bookmark? Copy the scorecard page and paste it instead.)
 3. It splits the fee: 11 players → ÷ 11, 12 players → ÷ 12.
 4. Someone playing free? Tap them. Choose whether their share goes to **everyone** or **only some people**, e.g. the 4–5 regulars who always cover, even on days they did not play.
 5. Tap **Send to WhatsApp**, pick your group, send. Players tick ✅ against their name as they pay.
@@ -37,7 +37,7 @@ WhatsApp offers no official way for an app to post in a normal group. The unoffi
 ## How it's built
 
 - `index.html` + `app.js`: the whole app (plain HTML, CSS and JavaScript, no build step), hosted on GitHub Pages.
-- Players are read from the scorecard text you paste, right on the phone. Nothing is sent anywhere. (CricHeroes blocks automated readers since Dec 2026, so the old `scorecard-api/` link reader is no longer used.)
+- Players are read on the phone: the **fees** bookmark runs on the CricHeroes page in your own browser and hands its text to the app after the `#`, which never leaves the phone (pasting the page works the same way). Nothing is sent anywhere. (CricHeroes blocks automated readers since Dec 2026, so the old `scorecard-api/` link reader is no longer used.)
 
 If reading the pasted scorecard ever fails (for example, CricHeroes changes its page), the app still works: tick the players by hand.
 
