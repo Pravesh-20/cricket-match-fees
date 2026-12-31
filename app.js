@@ -1,6 +1,5 @@
 (() => {
   "use strict";
-  const SCORECARD_API = "https://cricket-fees-api.pages.dev/api/scorecard";
   const STORE = "cmf.v1";
   const APP_URL = location.origin + location.pathname;
 
@@ -364,6 +363,64 @@
   const parseNames = (text) => String(text || "").split(/[\n,;]+/).map(cleanName).filter((s) => s.length > 1);
   const sameTeam = (a, b) => { const n = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, ""); return n(a) && n(a) === n(b); };
 
+  // ---- read who played from a CricHeroes scorecard page copied as text (Select all → Copy → Paste) ----
+  // Works whether the copy keeps table cells on one line (tabs) or puts each cell on its own line.
+  // Batting side: batters + "Yet to Bat". Fielding side: bowlers. Dismissal text ("c X b Y") is skipped.
+  const SC_NUM = /^[-–]?\d+(?:\.\d+)?\*?$/;
+  const SC_OVERS = /^(?:(.*?)\s+)?(?:\d+\/\d+\s*)?\(\s*\d+(?:\.\d)?\s*ov[a-z.]*\s*\)$/i;
+  const SC_HOWOUT = /^(?:c\s|c&b|b\s|lbw|st\s|run out|not out|retired|hit wicket|obstruct|handled|timed out|absent|batting|caught|bowled|did not bat)/i;
+  const SC_WORD = /^(?:r|b|o|m|w|sr|min|eco|econ|0s|4s|6s|wd|nb|extras?|total|batters?|batsm[ae]n|bowlers?|yet to bat|did not bat|to be bat|fall of wickets|partnerships?|download scorecard|match officials|match details|scorecard|summary|commentary|analysis|heroes|mvp|teams|gallery|past|live)$/i;
+  function parseScorecardText(text) {
+    const cells = String(text || "").replace(/\r/g, "").split(/[\n\t]+/)
+      .map((s) => s.replace(/[​-‏⁠-⁤﻿ ]/g, " ").replace(/\s+/g, " ").trim()).filter(Boolean);
+    const isNum = (s) => SC_NUM.test(s || "");
+    const nameLike = (s) => !!s && s.length >= 2 && s.length <= 60 && /^[†*(]*\p{L}/u.test(s) && !SC_WORD.test(s) && !SC_OVERS.test(s) && !/[:@/=]|https?|\d{3,}/i.test(s);
+    const tidy = (s) => cleanName(String(s).replace(/\(sub\)/gi, "")).replace(/^\((.*)\)$/, "$1").trim();
+    const innings = [], seenTeams = [];
+    const noteTeam = (n) => { if (n && !seenTeams.some((t) => sameTeam(t, n))) seenTeams.push(n); };
+    let cur = null, mode = "", lastTeam = "";
+    for (let i = 0; i < cells.length; i++) {
+      const c = cells[i];
+      const ov = c.match(SC_OVERS);
+      if (ov) { const t = ov[1] && nameLike(ov[1]) ? ov[1] : nameLike(cells[i - 1]) ? cells[i - 1] : ""; if (t) { lastTeam = t; noteTeam(t); } if (mode === "bowl") mode = ""; continue; }
+      if (/^bat(?:ter|sm[ae]n)s?$/i.test(c)) { cur = { team: lastTeam, bat: [], bowl: [] }; innings.push(cur); mode = "bat"; continue; }
+      if (/^bowlers?$/i.test(c)) { mode = cur ? "bowl" : ""; continue; }
+      const ytb = c.match(/^(?:yet to bat|did not bat|to be bat)\s*:?\s*(.*)$/i);
+      if (ytb) {
+        let rest = ytb[1]; if (!rest) rest = cells[++i] || "";
+        if (cur) for (const n of rest.split(",")) if (nameLike(n.trim())) cur.bat.push(n.trim());
+        mode = ""; continue;
+      }
+      if (/^(?:extras|fall of wickets|total)\b/i.test(c)) { mode = ""; continue; }
+      if (!mode || !nameLike(c) || SC_HOWOUT.test(c)) continue;
+      if (mode === "bat" && (isNum(cells[i + 1]) || isNum(cells[i + 2]))) { cur.bat.push(c); if (!isNum(cells[i + 1])) i++; }
+      else if (mode === "bowl" && isNum(cells[i + 1])) cur.bowl.push(c);
+    }
+    if (!innings.some((inn) => inn.bat.length || inn.bowl.length)) return null;
+    const names = [];
+    const nameTeam = (n) => { if (n && !names.some((t) => sameTeam(t, n))) names.push(n); };
+    innings.forEach((inn) => nameTeam(inn.team)); seenTeams.forEach(nameTeam);
+    const teams = new Map();
+    const add = (team, raw) => {
+      const n = tidy(raw); if (!team || n.length < 2) return;
+      if (!teams.has(team)) teams.set(team, []);
+      const list = teams.get(team); if (!list.some((x) => keyOf(x) === keyOf(n))) list.push(n);
+    };
+    innings.forEach((inn, idx) => { inn.team = inn.team || `Batting side ${idx + 1}`; inn.bat.forEach((n) => add(inn.team, n)); });
+    for (const inn of innings) {
+      const other = names.find((t) => !sameTeam(t, inn.team)) || (innings.find((x) => x !== inn && !sameTeam(x.team, inn.team)) || {}).team || "Other team";
+      inn.bowl.forEach((n) => add(other, n));
+    }
+    const flat = cells.join("\n");
+    const dm = flat.match(/match date\s*\n?\s*(\d{1,2})\/(\d{1,2})\/(\d{4})/i);
+    const gm = flat.match(/\nlocation\s*\n\s*([^\n]{2,120})/i);
+    return {
+      date: dm ? `${dm[3]}-${dm[2].padStart(2, "0")}-${dm[1].padStart(2, "0")}` : "",
+      ground: gm ? gm[1].trim() : "",
+      teams: [...teams.entries()].map(([name, players]) => ({ name, players })),
+    };
+  }
+
   // ---- match form ----
   function openMatch(it) {
     if (!S.team) return openSetup(() => openMatch(it));
@@ -383,7 +440,9 @@
       <div class="row" style="justify-content:space-between"><h2>${editing ? "Edit match" : "Add match"}</h2><button type="button" class="ghost" data-close aria-label="Close">✕</button></div>
       <div style="display:grid;gap:8px">
         <label class="f">CricHeroes scorecard link<input id="fLink" type="url" inputmode="url" placeholder="https://chshare.link/scorecard/…" value="${esc(it?.link || "")}"></label>
-        <div class="row"><button type="button" class="primary" id="fFetch">Get players from link</button><span id="fFetchMsg" class="small muted"></span></div>
+        <div class="row"><button type="button" id="fOpenLink">Open scorecard</button><span class="small muted">Open it in your browser, go to the <b>Scorecard</b> tab, then <b>Select all → Copy</b>.</span></div>
+        <label class="f">Paste the copied scorecard<textarea id="fPaste" rows="3" placeholder="Paste the whole CricHeroes scorecard page here"></textarea></label>
+        <div class="row"><button type="button" class="primary" id="fFetch">Get players</button><span id="fFetchMsg" class="small muted"></span></div>
       </div>
       <div class="grid2">
         <label class="f">Total match fee (₹)<input id="fFee" type="number" inputmode="numeric" min="0" step="1" value="${esc(it?.fee ?? (S.defaultFee || ""))}"></label>
@@ -430,7 +489,7 @@
       const chosen = [...pool.entries()];
       $("fPlayed").innerHTML = chosen.length ? chosen.map(([k, n]) => `<label class="chip ${played.has(k) ? "on" : ""}"><input type="checkbox" data-pk="${esc(k)}" ${played.has(k) ? "checked" : ""}> ${esc(n)}</label>`).join("") +
         `<button type="button" class="ghost small" data-pall>All</button><button type="button" class="ghost small" data-pnone>None</button>`
-        : `<span class="muted small">Paste the CricHeroes link above, or add names below.</span>`;
+        : `<span class="muted small">Paste the CricHeroes scorecard above, or add names below.</span>`;
       $("fCount").textContent = played.size ? `${played.size} ticked` : "";
       const ps = getPlayers();
       $("fFree").innerHTML = ps.length ? ps.map((p) => `<button type="button" class="chip ${p.free ? "free" : ""}" data-fk="${esc(p.key)}" aria-pressed="${p.free}" aria-label="${esc(p.name)}: ${p.free ? "does not pay" : "pays match fee"}">${p.free ? "Doesn't pay · " : "Pays · "}${esc(p.name)}</button>`).join("") : `<span class="muted small">Select who played above, or add a non-paying player below.</span>`;
@@ -504,15 +563,21 @@
     $("fNew").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("fAdd").click(); } });
     $("fFee").addEventListener("input", preview);
 
-    $("fFetch").addEventListener("click", async () => {
-      const link = $("fLink").value.trim();
+    $("fOpenLink").addEventListener("click", () => {
+      const raw = $("fLink").value.trim();
+      let u = null; try { u = new URL(/^https?:\/\//i.test(raw) ? raw : "https://" + raw); } catch {}
+      if (!raw || !u || !/^https?:$/.test(u.protocol)) { $("fFetchMsg").textContent = "Paste the scorecard link first."; return; }
+      window.open(u.href, "_blank", "noopener");
+    });
+    $("fPaste").addEventListener("paste", () => setTimeout(() => $("fFetch").click(), 0));
+
+    $("fFetch").addEventListener("click", () => {
       const msg = $("fFetchMsg");
-      if (!link) { msg.textContent = "Paste the scorecard link first."; return; }
-      msg.textContent = "Reading the scorecard…"; $("fFetch").disabled = true;
+      const text = $("fPaste").value;
+      if (!text.trim()) { msg.textContent = "Copy the scorecard page and paste it in the box first."; return; }
       try {
-        const r = await fetch(SCORECARD_API + "?url=" + encodeURIComponent(link));
-        const d = await r.json();
-        if (!r.ok || d.error) throw new Error(d.error || "Couldn't read that scorecard.");
+        const d = parseScorecardText(text);
+        if (!d || !d.teams.length) throw new Error("Couldn't find the players in that text. Open the Scorecard tab (not Summary) and copy the whole page.");
         const apply = (team) => {
           const other = d.teams.find((t) => t !== team);
           played.clear();
@@ -530,8 +595,8 @@
           msg.onclick = (e) => { const b = e.target.closest("[data-team]"); if (!b) return; const t = d.teams[Number(b.dataset.team)]; S.team = t.name.replace(/\b\w/g, (c) => c.toUpperCase()); save(); render(); apply(t); msg.onclick = null; };
         }
       } catch (err) {
-        msg.innerHTML = `<span style="color:var(--bad)">${esc(err.message || "Couldn't read that scorecard.")}</span> Tick the players below instead.`;
-      } finally { $("fFetch").disabled = false; }
+        msg.innerHTML = `<span style="color:var(--bad)">${esc(err.message || "Couldn't read that scorecard.")}</span> Or tick the players below.`;
+      }
     });
 
     const doSave = (again) => {
