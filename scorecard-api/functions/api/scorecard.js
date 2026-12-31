@@ -4,10 +4,20 @@
 //
 // Safety:
 // - Stateless. It stores nothing and has no secrets, keys or database.
-// - It only ever fetches cricheroes.com / chshare.link pages, never a URL of the caller's choosing.
+// - It only ever fetches CricHeroes scorecards / chshare.link pages, never a URL of the caller's choosing.
 // - Answers are cached for 10 minutes per match, and each visitor is limited to a few requests a minute.
 
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36";
+const SCORECARD_URL = "https://api.cricheroes.in/api/v1/scorecard/v2/get-scorecard/";
+const SCORECARD_HEADERS = {
+  "api-key": "cr!CkH3r0s",
+  udid: "8df0c0de-0000-4000-8000-cric0heroes00",
+  "device-type": "3",
+  "user-agent": UA,
+  referer: "https://webticker.cricheroes.com/",
+  origin: "https://webticker.cricheroes.com",
+  accept: "application/json",
+};
 const ALLOWED_ORIGINS = [
   "https://pravesh-20.github.io",
   "http://localhost:8777",
@@ -78,49 +88,39 @@ async function resolveMatchId(link) {
 }
 
 async function readScorecard(matchId) {
-  const r = await fetch(`https://cricheroes.com/scorecard/${matchId}/m/m/scorecard`, { headers: { "user-agent": UA, accept: "text/html" } });
-  if (!r.ok) throw new Error(`CricHeroes answered ${r.status}`);
-  const html = await r.text();
+  const r = await fetch(SCORECARD_URL + matchId, { headers: SCORECARD_HEADERS });
+  if (!r.ok) throw new Error(`CricHeroes scorecard API answered ${r.status}`);
+  const payload = await r.json();
+  const match = payload?.data;
+  if (payload?.status !== true || !match)
+    throw new Error("CricHeroes did not return this scorecard. Add the players by hand.");
 
-  // Next.js streams page data as self.__next_f.push([1,"<chunk>"]) scripts.
-  let stream = "";
-  for (const m of html.matchAll(/self\.__next_f\.push\((\[[\s\S]*?\])\)<\/script>/g)) {
-    try { const a = JSON.parse(m[1]); if (typeof a[1] === "string") stream += a[1]; } catch {}
-  }
-  let props = null;
-  for (const line of stream.split("\n")) {
-    if (!line.includes("scoreCardData")) continue;
-    try { props = findKeyOwner(JSON.parse(line.slice(line.indexOf(":") + 1)), "scoreCardData"); } catch {}
-    if (props) break;
-  }
-  if (!props || !Array.isArray(props.scoreCardData) || !props.scoreCardData.length)
-    throw new Error("This match has no scorecard yet. Add the players by hand.");
+  const teams = [match.team_a, match.team_b].filter((team) => team?.name);
+  if (teams.length !== 2)
+    throw new Error("This match has no complete scorecard yet. Add the players by hand.");
 
-  const mini = props.miniScoreCardData || {};
-  const teams = new Map();
-  const add = (team, name) => {
-    const n = clean(name); if (!team || !n) return;
-    if (!teams.has(team)) teams.set(team, []);
-    const list = teams.get(team);
-    if (!list.some((x) => x.toLowerCase() === n.toLowerCase())) list.push(n);
+  const players = teams.map((team) => ({ name: team.name, players: [] }));
+  const add = (list, name) => {
+    const n = clean(name);
+    if (n && !list.some((x) => x.toLowerCase() === n.toLowerCase())) list.push(n);
   };
-  let names = [mini.team_a?.name, mini.team_b?.name].filter(Boolean);
-  if (names.length < 2) names = [...new Set(props.scoreCardData.map((i) => i.teamName).filter(Boolean))];
-  for (const inn of props.scoreCardData) {
-    for (const b of inn.batting || []) add(inn.teamName, b.name);
-    for (const b of inn.to_be_bat || []) add(inn.teamName, b.name);
+  for (let i = 0; i < teams.length; i++) {
+    for (const inning of teams[i].scorecard || []) {
+      for (const b of inning.batting || []) add(players[i].players, b.name);
+      for (const b of inning.to_be_bat || []) add(players[i].players, b.name);
+      // A player can appear only in the opposing team's bowling figures.
+      for (const b of inning.bowling || []) add(players[1 - i].players, b.name);
+    }
   }
-  for (const inn of props.scoreCardData) {
-    const other = names.find((n) => n && n !== inn.teamName);
-    for (const b of inn.bowling || []) add(other, b.name);
-  }
+  if (players.every((team) => team.players.length === 0))
+    throw new Error("This match has no players on its scorecard yet. Add them by hand.");
   return {
     matchId: Number(matchId),
-    title: names.join(" vs "),
-    date: String(mini.start_datetime || mini.match_start_time || "").slice(0, 10),
-    ground: String(mini.ground_name || ""),
-    tournament: String(mini.tournament_name || ""),
-    teams: [...teams.entries()].map(([name, players]) => ({ name, players })),
+    title: teams.map((team) => team.name).join(" vs "),
+    date: String(match.start_datetime || "").slice(0, 10),
+    ground: String(match.ground_name || ""),
+    tournament: String(match.tournament_name || ""),
+    teams: players,
   };
 }
 
@@ -128,9 +128,4 @@ function clean(s) {
   return String(s || "").replace(/\((?:c|wk|c\s*&\s*wk|wk\s*&\s*c|vc)\)/gi, "").replace(/\s+/g, " ").trim().slice(0, 60);
 }
 
-function findKeyOwner(o, key, depth = 0) {
-  if (!o || typeof o !== "object" || depth > 12) return null;
-  if (!Array.isArray(o) && Object.prototype.hasOwnProperty.call(o, key)) return o;
-  for (const v of Object.values(o)) { const f = findKeyOwner(v, key, depth + 1); if (f) return f; }
-  return null;
-}
+
